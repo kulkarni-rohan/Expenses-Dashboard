@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_FILE = os.path.join(HERE, 'grocery_catalog.json')
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.heic', '.heif'}
-CACHE_VERSION = 'v3'
+CACHE_VERSION = 'v4'
 VARIANT_SEP = '\n=====OCR-VARIANT=====\n'
 
 # ── units ────────────────────────────────────────────────────────────────────
@@ -155,10 +155,13 @@ def ocr_status():
 
 def open_image(path):
     from PIL import Image, ImageOps
-    if os.path.splitext(path)[1].lower() in ('.heic', '.heif'):
+    try:
+        return ImageOps.exif_transpose(Image.open(path))
+    except Exception:
+        # iPhone photos are often HEIC even when named .jpg; register HEIF and retry.
         import pillow_heif
         pillow_heif.register_heif_opener()
-    return ImageOps.exif_transpose(Image.open(path))
+        return ImageOps.exif_transpose(Image.open(path))
 
 
 def _otsu(hist):
@@ -524,7 +527,8 @@ def ocr_image(path, cache_dir):
     if _has_rapid():                                  # primary reader; three treatments of the same crop
         from PIL import ImageEnhance
         color = crop_img if cropped else open_image(path)
-        for variant in (color, ImageEnhance.Contrast(color.convert('RGB')).enhance(1.6), ImageOps.autocontrast(color.convert('L'), cutoff=1).convert('RGB')):
+        full = open_image(path)  # crop can cut off item names on angled photos; always read the full photo too
+        for variant in (full, color, ImageEnhance.Contrast(color.convert('RGB')).enhance(1.6), ImageOps.autocontrast(color.convert('L'), cutoff=1).convert('RGB')):
             try:
                 t = rapid_lines(variant)
             except Exception:
@@ -1291,12 +1295,34 @@ def scan_receipts(folder):
         rid = receipt_id(rel)
         base = {'id': rid, 'file': rel, 'kind': 'image' if ext in IMAGE_EXT else 'pdf' if ext == '.pdf' else 'text'}
         sidecar = os.path.exists(os.path.splitext(path)[0] + '.txt')
-        if ext in IMAGE_EXT and not status['ok'] and not sidecar:
-            return dict(base, items=[], warnings=['OCR unavailable — ' + status['reason']], store=None, date=None)
-        texts, source, warn = read_variants(path, cache_dir)
-        if warn:
-            return dict(base, items=[], warnings=[warn], store=None, date=None)
-        parsed = parse_variants(texts, path)
+        texts, source, warn = [], 'ocr', None
+        try:
+            if ext in IMAGE_EXT and not status['ok'] and not sidecar:
+                warn = 'OCR unavailable — ' + status['reason']
+            else:
+                texts, source, warn = read_variants(path, cache_dir)
+        except Exception as e:  # fail safe: never let one receipt break the page
+            warn = f'could not read receipt ({e})'
+        if warn or not texts:
+            # OCR failed: fall back to any cached OCR text and try repair on it
+            cache = os.path.join(cache_dir, f'{file_hash(path)[:20]}-{CACHE_VERSION}.txt') if ext in IMAGE_EXT else None
+            if cache and os.path.exists(cache):
+                with open(cache, encoding='utf-8') as f:
+                    texts = f.read().split(VARIANT_SEP)
+                source = 'cache'
+            if not texts:
+                return dict(base, items=[], warnings=[warn or 'no OCR text'], store=None, date=None)
+        try:
+            parsed = parse_variants(texts, path)
+        except Exception as e:
+            parsed = {'store': None, 'date': None, 'items': [], 'subtotal': None, 'total': None,
+                      'warnings': [f'parse failed ({e})']}
+        if source != 'text-file':
+            try:
+                from ocr_repair import maybe_repair
+                parsed, _issues, _wrote = maybe_repair(path, texts, parsed, parse_variants)
+            except Exception:
+                pass  # auto-repair must never break a scan
         if not parsed['date'] and ext in IMAGE_EXT:
             parsed['date'] = photo_date(path)      # no readable date on the receipt: use when the photo was taken
             parsed['date_from_photo'] = bool(parsed['date'])

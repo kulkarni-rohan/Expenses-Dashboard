@@ -140,8 +140,19 @@ def card_rewards():
         return jsonify({'cards': [], 'error': f'card_rewards.json is not valid JSON: {e}'})
 
 
+_scan_started = False
+
+
 @app.route('/')
 def index():
+    # Fail safe: opening the website kicks off a receipt scan (with OCR
+    # auto-repair) in the background, once per server run.
+    global _scan_started
+    if not _scan_started:
+        _scan_started = True
+        import threading
+        threading.Thread(target=lambda: receipts.scan_receipts(RECEIPTS_DIR),
+                         daemon=True).start()
     return render_template('index.html')
 
 
