@@ -7,19 +7,26 @@ visualises your spending with charts, filters, and balance summaries.
 
 ## Quick Start
 
-### 1. Install Python dependencies
+### 1. Create the venv (one time, on any Mac)
+The venv itself cannot be copied between machines or committed to Git.
+`setup.sh` rebuilds it anywhere with the right Python (3.12) and all
+dependencies from `requirements.txt`:
+
 ```bash
-pip install flask
+brew install uv   # only if uv is missing
+bash setup.sh
 ```
-*(Or: `pip install -r requirements.txt`)*
 
 ### 2. Run the server
 ```bash
+source .venv/bin/activate
 python app.py
 ```
 
 ### 3. Open in browser
 Navigate to: **http://localhost:5001**
+
+To stop: `Ctrl+C`, then `deactivate` to leave the venv.
 
 ---
 
@@ -112,12 +119,12 @@ engine (RapidOCR; Tesseract is used as a backup), and the readings vote line by 
 items add up to the receipt's own subtotal. Items are named by rules in `grocery_catalog.json` (add aliases there to
 teach it new items or stores).
 
-```bash
-pip install -r requirements.txt
-```
+Dependencies (including `pillow-heif` for iPhone HEIC photos) are installed by `bash setup.sh` — see Quick Start.
+Optional extras: `pypdf` (PDF receipts) and `pytesseract` + `brew install tesseract` (an extra backup reader).
 
-Optional extras: `pypdf` (PDF receipts), `pillow-heif` (iPhone HEIC photos), and `pytesseract` + `brew install tesseract`
-(an extra backup reader).
+If OCR looks wrong (items do not add up, names merged with weights), the app auto-repairs the text and
+saves a `<photo>.txt` beside the receipt; a hand-written `.txt` is never overwritten. You can also run
+`python fix_receipts.py` from the terminal to check all receipts.
 
 - OCR results are cached in `receipts/.cache/`, so each photo is only read once.
 - A misread receipt? Put a `.txt` with the same name beside it and fix the text; it overrides the OCR.
