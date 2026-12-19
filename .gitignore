@@ -1,5 +1,6 @@
 # macOS
 .DS_Store
+**/.DS_Store
 
 # Local data — never commit
 artifacts/
@@ -7,4 +8,8 @@ receipts/.cache/
 
 # Python
 __pycache__/
-*.pyc
+**/__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
